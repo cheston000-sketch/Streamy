@@ -70,7 +70,7 @@ final class SourceHealthStore {
                 state.put("lastError", reason);
                 int consecutive = state.optInt("consecutiveFailures") + 1;
                 state.put("failures", state.optInt("failures") + 1).put("consecutiveFailures", consecutive);
-                if (consecutive >= 2) state.put("cooldownUntil", now + 15 * 60 * 1000L);
+                if (consecutive >= 2 || "HTTP 429".equals(reason)) state.put("cooldownUntil", now + 15 * 60 * 1000L);
             } else if ("buffering".equals(status)) {
                 state.put("bufferCount", state.optInt("bufferCount") + 1);
             }

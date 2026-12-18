@@ -1,8 +1,8 @@
-import { refreshRegistry, registryLinks, registryAllows, updateSourceHealth, sourceHealthPenalty, sourceHealthTier } from './source-policy.js?v=163';
-import { DOM, getSeriesProgress, saveSeriesProgress, toggleWatchlist, isInWatchlist, markPlaybackCompleted, clearPlaybackCompleted, isCompletedHistoryItem, normalizeItem } from './ui.js?v=163';
-import { fetchTVEpisodeList, fetchTVSeasons, fetchFromTMDB, filterItemsForActiveProfile, IMAGE_URL, getProxyHost, getDiscoveryLogs, buildBackendFetchOptions, discoverBackendHost, invalidateBackendHost } from './api.js?v=163';
-import { navigateTo, navigateBack } from './router.js?v=163';
-import { normalizePlaybackOptimization, createHlsPlaybackConfig, configureHlsPlayback } from './playback-optimization.js?v=163';
+import { validateRegistry, refreshRegistry, registryLinks, registryAllows, updateSourceHealth, sourceHealthPenalty, sourceHealthTier } from './source-policy.js?v=164';
+import { DOM, getSeriesProgress, saveSeriesProgress, toggleWatchlist, isInWatchlist, markPlaybackCompleted, clearPlaybackCompleted, isCompletedHistoryItem, normalizeItem } from './ui.js?v=164';
+import { fetchTVEpisodeList, fetchTVSeasons, fetchFromTMDB, filterItemsForActiveProfile, IMAGE_URL, getProxyHost, getDiscoveryLogs, buildBackendFetchOptions, discoverBackendHost, invalidateBackendHost } from './api.js?v=164';
+import { navigateTo, navigateBack } from './router.js?v=164';
+import { normalizePlaybackOptimization, createHlsPlaybackConfig, configureHlsPlayback } from './playback-optimization.js?v=164';
 
 let currentMovieContext = null;
 let webPlaybackSaveTimer = null;
@@ -638,7 +638,7 @@ function isTrustedEmbedSource(link) {
         'vidfast.vc',
         'movietvapi.stream',
         'vidrock',
-        'vsembed',
+        'vidsrc.sh',
         'cinemaos',
         'vidsrcn'
     ].some(name => source.includes(name));
@@ -898,7 +898,7 @@ function getSourceScore(link) {
         baseScore += isVidlinkSource(link) ? -40 : 30;
     }
 
-    return baseScore + sourceHealthPenalty(health);
+    return baseScore + sourceHealthPenalty(health) + (link.pageFailureUntil > Date.now() ? 5000 : 0);
 }
 
 function getSourceBadge(link, isPreferred = false) {
@@ -1045,12 +1045,12 @@ function renderSourceList(preferredBestLink = null) {
         const btn = document.createElement('button');
         btn.className = `server-btn ${link?.type !== 'iframe' ? 'server-btn-direct' : 'server-btn-browser'}`;
         btn.tabIndex = 0;
-        const isPreferred = rank === 0;
+        const isPreferred = rank === 0 && !isCoolingDown(link) && getPlaybackSettings().autoplaySources;
         const health = getSourceHealth(link);
         const tier = sourceHealthTier(health);
         const lastStatus = tier === 'working'
             ? `Played successfully${health.startupMs ? ` · Starts in ${(health.startupMs / 1000).toFixed(1)}s` : ''}${health.bufferCount ? ` · ${health.bufferCount} buffering events` : ''}`
-            : tier === 'failed' ? 'Recent playback failure · Moved below other sources' : 'No recent playback confirmed';
+            : tier === 'failed' ? describePlaybackFailure(health) : 'No recent playback confirmed';
 
         btn.innerHTML = `
             <div class="source-rank">${String(rank + 1).padStart(2, '0')}</div>
@@ -1101,8 +1101,32 @@ function getSourceNextTarget(link) {
     return {...target, episode:link.pairedLastEpisode + 1};
 }
 
-function getPlayableSourcePayload() {
-    return JSON.stringify(currentPlaybackLinks.map(link => ({
+function describePlaybackFailure(health) {
+    const error = String(health.lastError || health.lastReason || '');
+    let reason = 'Playback failed';
+    if (error === 'HTTP 429') reason = 'Provider rate limit reached';
+    else if (/^HTTP 5\d\d$/.test(error)) reason = 'Provider temporarily unavailable';
+    else if (error.includes('PARSING_')) reason = 'Unreadable video stream';
+    else if (error.includes('BAD_HTTP_STATUS')) reason = 'Server rejected playback';
+    else if (error.includes('NETWORK_CONNECTION') || error.includes('network error')) reason = 'Connection failed';
+    else if (error === 'Startup timed out') reason = 'Playback took too long to start';
+    const minutes = Math.ceil((health.cooldownUntil - Date.now()) / 60000);
+    return minutes > 0 ? reason + ' · Autoplay paused for ' + minutes + ' min' : reason + ' · Select to retry';
+}
+
+function isCoolingDown(link) {
+    const health = getSourceHealth(link);
+    return health.cooldownUntil > Date.now() && sourceHealthTier(health) === 'failed';
+}
+
+function getPlayableSourcePayload(selectedIndex = -1) {
+    // Native players only move forward. Start with the user's choice, then
+    // include eligible alternatives even when they ranked above that choice.
+    const selected = currentPlaybackLinks[selectedIndex];
+    const queue = selected ? [selected, ...currentPlaybackLinks.filter(link =>
+        link !== selected && link.url !== selected.url && !isCoolingDown(link)
+    )] : currentPlaybackLinks;
+    return JSON.stringify(queue.map(link => ({
         server: link.server || 'Unknown',
         type: link.type || 'iframe',
         url: link.url || '',
@@ -1170,10 +1194,7 @@ function getIframeHostPriority(link) {
     const source = `${server} ${url}`;
     if (source.includes('vidlink')) return 0;
     if (source.includes('movietvapi.stream')) return 1;
-    if (source.includes('vidbinge')) return 2;
-    if (source.includes('vidsrc.me')) return 2;
-    if (source.includes('vidsrc.net')) return 3;
-    if (source.includes('multiembed')) return 4;
+    if (source.includes('vidsrc.sh')) return 2;
     return 5;
 }
 
@@ -1202,7 +1223,7 @@ function getFallbackStreamLinks(movie, season = 1, episode = 1) {
             server: 'MovieTV API',
             url: isTv
                 ? `https://movietvapi.stream/embed/tv/${tmdbId}/${season}/${episode}`
-                : `https://movietvapi.stream/embed/movie/${tmdbId}`,
+                : `https://movietvapi.stream/embed/${tmdbId}`,
             type: 'iframe',
             providerTier: 'bee-compat'
         },
@@ -1215,39 +1236,10 @@ function getFallbackStreamLinks(movie, season = 1, episode = 1) {
             providerTier: 'bee-compat'
         },
         {
-            server: 'VSEmbed',
+            server: 'VidSrc',
             url: isTv
-                ? `https://vsembed.ru/embed/tv/${imdbId || tmdbId}/${season}/${episode}`
-                : `https://vsembed.ru/embed/movie/${imdbId || tmdbId}`,
-            type: 'iframe',
-            providerTier: 'bee-compat'
-        },
-        {
-            server: 'MultiEmbed',
-            url: isTv
-                ? `https://multiembed.mov/directstream.php?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`
-                : `https://multiembed.mov/directstream.php?video_id=${tmdbId}&tmdb=1`,
-            type: 'iframe'
-        },
-        {
-            server: 'VidBinge',
-            url: isTv
-                ? `https://vidbinge.dev/embed/tv/${tmdbId}/${season}/${episode}`
-                : `https://vidbinge.dev/embed/movie/${tmdbId}`,
-            type: 'iframe'
-        },
-        {
-            server: 'Vidsrc.me',
-            url: isTv
-                ? `https://vidsrc.me/embed/tv?tmdb=${tmdbId}&season=${season}&episode=${episode}`
-                : `https://vidsrc.me/embed/movie?tmdb=${tmdbId}`,
-            type: 'iframe'
-        },
-        {
-            server: 'Vidsrc.net',
-            url: isTv
-                ? `https://vidsrc.net/embed/tv?tmdb=${tmdbId}&season=${season}&episode=${episode}`
-                : `https://vidsrc.net/embed/movie?tmdb=${tmdbId}`,
+                ? `https://vidsrc.sh/embed/tv/${tmdbId}/${season}/${episode}`
+                : `https://vidsrc.sh/embed/movie/${tmdbId}`,
             type: 'iframe'
         }
     ];
@@ -1726,12 +1718,17 @@ async function startScrapingSession(targetS = null, targetE = null) {
 
         const configuredDirectLinks = await fetchConfiguredDirectLinks(s, e, sessionMovie, controller.signal);
         if (!isCurrentSession()) return;
-        const registry = await refreshRegistry({host: sourceHost, storage: globalThis.localStorage, options: buildBackendFetchOptions(sourceHost), signal: controller.signal});
+        const packaged = await fetch('./server/source-registry.json', {signal:controller.signal, cache:'no-store'})
+            .then(response => response.json()).then(validateRegistry).catch(() => null);
+        const registry = await refreshRegistry({host: sourceHost, storage: globalThis.localStorage, options: buildBackendFetchOptions(sourceHost), signal: controller.signal, packaged});
         if (!isCurrentSession()) return;
         const fallbackLinks = registry
             ? registryLinks(registry, {tmdb:sessionMovie.id, imdb:getImdbId(sessionMovie), type:sessionMovie.type, season:s, episode:e})
             : getFallbackStreamLinks(sessionMovie, s, e);
-        const mergedLinks = data.success ? mergeStreamLinks(fallbackLinks, data.links) : fallbackLinks;
+        // Older servers can still return a second MovieTV URL for the same title.
+        const extracted = (data.links || []).filter(link => link.type !== 'iframe'
+            || !/^https:\/\/movietvapi\.stream\/embed\/movie\//i.test(link.url));
+        const mergedLinks = data.success ? mergeStreamLinks(fallbackLinks, extracted) : fallbackLinks;
         const links = filterLinksForPlaybackSettings(mergeStreamLinks(configuredDirectLinks, mergedLinks).filter(link => registryAllows(link, registry)));
 
         if(links.length > 0) {
@@ -1740,7 +1737,7 @@ async function startScrapingSession(targetS = null, targetE = null) {
             currentPlaybackLinks = sortStreamLinks(links);
             currentPlaybackSourceIndex = -1;
             const preferredBestLink = choosePreferredLink(currentPlaybackLinks);
-            const preferredIndex = currentPlaybackLinks.indexOf(preferredBestLink);
+            const autoLink = currentPlaybackLinks.find(link => !isCoolingDown(link));
             recordPlaybackDiagnostic({
                 status: 'sources-ready',
                 reason: `Resolved ${currentPlaybackLinks.length} playable/extractable sources`,
@@ -1750,10 +1747,14 @@ async function startScrapingSession(targetS = null, targetE = null) {
             
             activeSourceFilter = 'all';
             renderSourceList(preferredBestLink);
-            if (preferredBestLink && getPlaybackSettings().autoplaySources) {
+            if (!autoLink) {
+                DOM.scraperStatus.textContent = 'All sources failed recently. Select one to retry or try again later.';
+                DOM.scraperStatus.classList.remove('hidden');
+                DOM.serverList.querySelector('button')?.focus();
+            } else if (getPlaybackSettings().autoplaySources) {
                 setTimeout(() => {
-                    if (!isCurrentSession() || globalThis.location.hash !== '#links') return;
-                    playSourceAt(preferredIndex, 'autoplay-best-source');
+                    if (!isCurrentSession() || globalThis.location.hash !== '#links' || currentPlaybackSourceIndex !== -1) return;
+                    playSourceAt(currentPlaybackLinks.indexOf(autoLink), 'autoplay-best-source');
                 }, 800);
             } else if (preferredBestLink) {
                 DOM.serverList.querySelector('button')?.focus();
@@ -1805,8 +1806,8 @@ function playIframeFallback(iframeUrl, link = null, sourceIndex = currentPlaybac
                     String(savedPositionMs),
                     nextSeason,
                     nextEpisode,
-                    getPlayableSourcePayload(),
-                    String(sourceIndex),
+                    getPlayableSourcePayload(sourceIndex),
+                    '0',
                     autoplayNextEpisode,
                     getPlaybackMetadataPayload()
                 );
@@ -1819,8 +1820,8 @@ function playIframeFallback(iframeUrl, link = null, sourceIndex = currentPlaybac
                     String(savedPositionMs),
                     nextSeason,
                     nextEpisode,
-                    getPlayableSourcePayload(),
-                    String(sourceIndex),
+                    getPlayableSourcePayload(sourceIndex),
+                    '0',
                     autoplayNextEpisode
                 );
             } else {
@@ -1832,8 +1833,8 @@ function playIframeFallback(iframeUrl, link = null, sourceIndex = currentPlaybac
                     String(savedPositionMs),
                     nextSeason,
                     nextEpisode,
-                    getPlayableSourcePayload(),
-                    String(sourceIndex)
+                    getPlayableSourcePayload(sourceIndex),
+                    '0'
                 );
             }
         } catch (error) {
@@ -1934,8 +1935,8 @@ function playNativeVideo(streamUrl, link = null, sourceIndex = currentPlaybackSo
                         link?.referer || '',
                         link?.origin || '',
                         link?.cookie || '',
-                        getPlayableSourcePayload(),
-                        String(sourceIndex),
+                        getPlayableSourcePayload(sourceIndex),
+                        '0',
                         nextSeason,
                         nextEpisode,
                         autoplayNextEpisode,
@@ -1951,8 +1952,8 @@ function playNativeVideo(streamUrl, link = null, sourceIndex = currentPlaybackSo
                         link?.referer || '',
                         link?.origin || '',
                         link?.cookie || '',
-                        getPlayableSourcePayload(),
-                        String(sourceIndex),
+                        getPlayableSourcePayload(sourceIndex),
+                        '0',
                         nextSeason,
                         nextEpisode,
                         autoplayNextEpisode
@@ -1967,8 +1968,8 @@ function playNativeVideo(streamUrl, link = null, sourceIndex = currentPlaybackSo
                         link?.referer || '',
                         link?.origin || '',
                         link?.cookie || '',
-                        getPlayableSourcePayload(),
-                        String(sourceIndex),
+                        getPlayableSourcePayload(sourceIndex),
+                        '0',
                         nextSeason,
                         nextEpisode
                     );
@@ -1979,8 +1980,8 @@ function playNativeVideo(streamUrl, link = null, sourceIndex = currentPlaybackSo
                         currentMovieContext.title,
                         getPlaybackMediaKey(currentMovieContext),
                         String(savedPositionMs),
-                        getPlayableSourcePayload(),
-                        String(sourceIndex),
+                        getPlayableSourcePayload(sourceIndex),
+                        '0',
                         nextSeason,
                         nextEpisode
                     );
@@ -2233,6 +2234,9 @@ function refreshSourceRanking() {
         currentPlaybackLinks = sortStreamLinks(currentPlaybackLinks);
         currentPlaybackSourceIndex = currentPlaybackLinks.indexOf(activeLink);
         renderSourceList(currentPlaybackLinks[0]);
+        if (activeLink && !DOM.serverList.contains(document.activeElement)) {
+            DOM.serverList.querySelector('button')?.focus();
+        }
     }
 }
 globalThis.addEventListener('streamy-source-health-updated', refreshSourceRanking);

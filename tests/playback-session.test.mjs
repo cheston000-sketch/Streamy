@@ -86,7 +86,7 @@ run('verifiedSource.pairedLastEpisode = 38; verifiedSource.pairedSeasonEnd = tru
 assert.equal(JSON.parse(run('getPlayableSourcePayload()'))[0].nextEpisode,0,'do not invent an episode beyond the paired season');
 run('currentPlaybackLinks = []; currentNextEpisodeTarget = null; currentPlaybackSeason = 0');
 // Observed success wins over provider/format defaults; one failure goes below unknowns.
-const now=Date.now();
+const now=Date.now()-1000;
 context.rankLinks=[
  {server:'VidFast (Different episode)',type:'iframe',url:'https://vidfast.vc/tv/127635/4/5'},
  {server:'Vidlink',type:'iframe',url:'https://vidlink.pro/tv/127635/4/9'},
@@ -103,6 +103,14 @@ assert.equal(run('sortStreamLinks(rankLinks).at(-1).server'),'Vidlink','one rece
 assert.ok(run('getSourceScore(rankLinks[2]) < getSourceScore(rankLinks[3])'),'confirmed playback beats an untested direct source');
 context.NativeBridge={getSourceHealth:key=>key==='vidfast.vc'?JSON.stringify({lastStatus:'failed',consecutiveFailures:1,lastUpdatedAt:now+1}):'{}'};
 assert.equal(run('sourceHealthTier(getSourceHealth(rankLinks[0]))'),'failed','latest native results override older browser history');
+context.NativeBridge=undefined;
+run('currentPlaybackLinks = rankLinks');
+context.NativeBridge={getSourceHealth:()=>JSON.stringify({lastStatus:'failed',lastUpdatedAt:now+2,cooldownUntil:now+60000})};
+assert.equal(run('currentPlaybackLinks.find(link => !isCoolingDown(link))'),undefined);
+assert.equal(JSON.parse(run('getPlayableSourcePayload(2)')).length,1,'manual retry remains possible during cooldown');
+context.NativeBridge={getSourceHealth:key=>key==='vidfast.vc'?JSON.stringify({lastStatus:'failed',lastUpdatedAt:now+2,cooldownUntil:now+60000}):'{}'};
+assert.deepEqual(JSON.parse(run('getPlayableSourcePayload(2)')).map(item=>item.server),
+    ['Working backup','Vidlink','Untested direct'],'manual choice first, then eligible sources from both sides');
 context.NativeBridge=undefined;
 run('activeSourceFilter="healthy"');
 assert.equal(run('sourceMatchesActiveFilter(rankLinks[3])'),false,'Working History excludes untested sources');

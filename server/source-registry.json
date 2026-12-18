@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": 2,
+  "version": 3,
   "providers": [
     {
       "id": "vidfast",
@@ -23,7 +23,7 @@
       "name": "MovieTV API",
       "enabled": true,
       "primary": true,
-      "movie": "https://movietvapi.stream/embed/movie/{tmdb}",
+      "movie": "https://movietvapi.stream/embed/{tmdb}",
       "tv": "https://movietvapi.stream/embed/tv/{tmdb}/{season}/{episode}"
     },
     {
@@ -35,47 +35,36 @@
       "tv": "https://vidrock.net/tv/{tmdb}/{season}/{episode}"
     },
     {
-      "id": "vsembed",
-      "name": "VSEmbed",
-      "enabled": true,
+      "id": "vidsrc",
+      "name": "VidSrc",
       "primary": true,
-      "movie": "https://vsembed.ru/embed/movie/{tmdb}",
-      "tv": "https://vsembed.ru/embed/tv/{tmdb}/{season}/{episode}"
+      "enabled": true,
+      "movie": "https://vidsrc.sh/embed/movie/{tmdb}",
+      "tv": "https://vidsrc.sh/embed/tv/{tmdb}/{season}/{episode}"
     },
     {
-      "id": "multiembed",
-      "name": "MultiEmbed",
-      "enabled": true,
+      "id": "2embed",
+      "name": "2Embed",
       "primary": false,
-      "movie": "https://multiembed.mov/directstream.php?video_id={tmdb}&tmdb=1",
-      "tv": "https://multiembed.mov/directstream.php?video_id={tmdb}&tmdb=1&s={season}&e={episode}"
+      "enabled": true,
+      "movie": "https://www.2embed.cc/embed/{tmdb}",
+      "tv": "https://www.2embed.cc/embedtv/{tmdb}&s={season}&e={episode}"
     },
     {
-      "id": "vidbinge",
-      "name": "VidBinge",
-      "enabled": true,
+      "id": "vidnest",
+      "name": "VidNest",
       "primary": false,
-      "movie": "https://vidbinge.dev/embed/movie/{tmdb}",
-      "tv": "https://vidbinge.dev/embed/tv/{tmdb}/{season}/{episode}"
-    },
-    {
-      "id": "vidsrc-me",
-      "name": "Vidsrc.me",
       "enabled": true,
-      "primary": false,
-      "movie": "https://vidsrc.me/embed/movie?tmdb={tmdb}",
-      "tv": "https://vidsrc.me/embed/tv?tmdb={tmdb}&season={season}&episode={episode}"
-    },
-    {
-      "id": "vidsrc-net",
-      "name": "Vidsrc.net",
-      "enabled": true,
-      "primary": false,
-      "movie": "https://vidsrc.net/embed/movie?tmdb={tmdb}",
-      "tv": "https://vidsrc.net/embed/tv?tmdb={tmdb}&season={season}&episode={episode}"
+      "movie": "https://vidnest.fun/movie/{tmdb}",
+      "tv": "https://vidnest.fun/tv/{tmdb}/{season}/{episode}"
     }
   ],
   "disabledHosts": [
-    "autoembed.pro"
+    "autoembed.pro",
+    "vidsrc.net",
+    "vidsrc.me",
+    "vsembed.ru",
+    "vidbinge.dev",
+    "multiembed.mov"
   ]
 }

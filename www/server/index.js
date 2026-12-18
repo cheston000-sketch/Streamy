@@ -57,7 +57,28 @@ app.use((req, res, next) => {
     }
     next();
 });
-app.get('/api/source-registry', (req, res) => res.json(SOURCE_REGISTRY));
+const pageFailures = new Map();
+let nextCheck = 0;
+function checkPrimaryPages() {
+    if (process.env.ENABLE_SOURCE_CHECKS === 'false' || Date.now() < nextCheck) return;
+    nextCheck = Date.now() + 30 * 60_000;
+    for (const provider of SOURCE_REGISTRY.providers) {
+        if (!provider.primary || !provider.enabled || !provider.movie.includes('{tmdb}')) continue;
+        const url = provider.movie.replace('{tmdb}', '550');
+        const host = new URL(url).hostname;
+        if (SOURCE_REGISTRY.disabledHosts.some(h => host === h || host.endsWith('.' + h))) continue;
+        fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' }).then(response => {
+            response.body?.cancel().catch(() => {});
+            if (response.status === 404 || response.status === 410 || response.status >= 500) {
+                pageFailures.set(host, nextCheck);
+            } else pageFailures.delete(host);
+        }).catch(() => pageFailures.set(host, nextCheck));
+    }
+}
+app.get('/api/source-registry', (req, res) => {
+    checkPrimaryPages();
+    res.json({...SOURCE_REGISTRY, pageFailures:Object.fromEntries(pageFailures)});
+});
 app.use(express.static(APP_ROOT, { dotfiles: 'deny' }));
 
 const providers = makeProviders({
@@ -107,19 +128,8 @@ const VIDPRO_SOURCE_ENDPOINTS = parseEndpointList(process.env.VIDPRO_SOURCE_ENDP
 const STREMIO_ADDON_URLS = parseEndpointList(process.env.STREMIO_ADDON_URLS || process.env.STREAMOS_STREMIO_ADDONS || '');
 const ENABLE_BEE_COMPAT_SOURCES = String(process.env.ENABLE_BEE_COMPAT_SOURCES || 'true').toLowerCase() !== 'false';
 const BEE_COMPAT_SOURCE_ENDPOINTS = ENABLE_BEE_COMPAT_SOURCES ? [
-    'https://cinemaos.live/api/cinemaos?type={type}&tmdbId={tmdb}',
-    'https://tom.autoembed.cc/api/getVideoSource?type={type}&id={tmdb}',
     'https://vidrock.net/api/{type}/{tmdb}',
-    'https://moviesapi.club/{type}/{tmdb}',
-    'https://fsapi.xyz/{type}/{tmdb}',
-    'https://fsapi.xyz/{type}/{imdb}',
-    'https://vidsrc.cc/api/source/{tmdb}',
-    'https://vidsrc.cc/api/source/{imdb}',
-    'https://embed.su/api/e/{tmdb}',
-    'https://player.voxzer.org/list/{tmdb}',
-    'https://api.whvx.net/source?resourceId=tmdb:{tmdb}',
-    'https://primesrc.me/api/v1/s?type={type}&tmdb={tmdb}',
-    'https://primesrc.me/api/v1/s?type={type}&imdb={imdb}'
+    'https://primesrc.me/api/v1/list_servers?type={type}&tmdb={tmdb}'
 ] : [];
 const CUSTOM_SOURCE_PROVIDER_GROUPS = parseProviderRegistry(process.env.SOURCE_PROVIDER_CONFIG || process.env.STREAMOS_SOURCE_PROVIDERS || '');
 const SOURCE_ENDPOINT_GROUPS = [
@@ -263,7 +273,7 @@ function normalizeDirectProviderPayload(payload, providerName = 'Direct Provider
             });
         }
 
-        ['links', 'streams', 'sources', 'items', 'results', 'data', 'result', 'payload', 'qualities', 'files', 'videos', 'source'].forEach(key => {
+        ['links', 'streams', 'sources', 'items', 'results', 'data', 'result', 'payload', 'qualities', 'files', 'videos', 'source', 'servers'].forEach(key => {
             if (raw[key]) addLink(raw[key], localProvider, depth + 1);
         });
     };
@@ -373,7 +383,10 @@ async function fetchDirectSourceLinks(params) {
         .filter(endpointTemplate => !endpointTemplate.toLowerCase().includes('videasy'))
         .map(endpointTemplate => ({ group, endpointTemplate })));
     const settled = await Promise.all(jobs.map(async ({ group, endpointTemplate }) => {
-        const endpoint = fillTemplate(endpointTemplate, params);
+        let endpoint = fillTemplate(endpointTemplate, params);
+        if (endpoint.startsWith('https://primesrc.me/api/v1/list_servers?') && params.type !== 'movie') {
+            endpoint += fillTemplate('&season={season}&episode={episode}', params);
+        }
         let timeout;
         try {
             const controller = new AbortController();
@@ -466,29 +479,15 @@ function buildFallbackLinks({ tmdb, type, season = 1, episode = 1 }, includeExtr
             server: 'MovieTV API',
             url: isTv
                 ? `https://movietvapi.stream/embed/tv/${tmdb}/${season}/${episode}`
-                : `https://movietvapi.stream/embed/movie/${tmdb}`,
+                : `https://movietvapi.stream/embed/${tmdb}`,
             type: 'iframe',
             providerTier: 'bee-compat'
         },
         {
-            server: 'Vidsrc.me',
+            server: 'VidSrc',
             url: isTv
-                ? `https://vidsrc.me/embed/tv?tmdb=${tmdb}&season=${season}&episode=${episode}`
-                : `https://vidsrc.me/embed/movie?tmdb=${tmdb}`,
-            type: 'iframe'
-        },
-        {
-            server: 'Vidsrc.net',
-            url: isTv
-                ? `https://vidsrc.net/embed/tv?tmdb=${tmdb}&season=${season}&episode=${episode}`
-                : `https://vidsrc.net/embed/movie?tmdb=${tmdb}`,
-            type: 'iframe'
-        },
-        {
-            server: 'MultiEmbed',
-            url: isTv
-                ? `https://multiembed.mov/directstream.php?video_id=${tmdb}&tmdb=1&s=${season}&e=${episode}`
-                : `https://multiembed.mov/directstream.php?video_id=${tmdb}&tmdb=1`,
+                ? `https://vidsrc.sh/embed/tv/${tmdb}/${season}/${episode}`
+                : `https://vidsrc.sh/embed/movie/${tmdb}`,
             type: 'iframe'
         }
     );

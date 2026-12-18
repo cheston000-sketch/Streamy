@@ -25,4 +25,5 @@
     <string name="audio_track_changed">Audio changed to %1$s</string>
     <string name="audio_track_auto_enabled">Audio selection set to Auto</string>
     <string name="close_audio_tracks">Close</string>
+    <string name="sources_exhausted">No more sources available. Select a source to retry or try again later.</string>
 </resources>

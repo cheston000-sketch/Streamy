@@ -26,7 +26,13 @@ export function validateRegistry(value) {
         if (typeof host !== 'string' || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) throw new Error('Invalid disabled host');
         return host.toLowerCase();
     });
-    return { schemaVersion:1, version:value.version, providers, disabledHosts };
+    const pageFailures = {};
+    for (const provider of providers) {
+        const host = new URL(provider.movie).hostname;
+        const until = value.pageFailures?.[host];
+        if (Number.isSafeInteger(until) && until > Date.now() && until <= Date.now()+3600000) pageFailures[host] = until;
+    }
+    return { schemaVersion:1, version:value.version, providers, disabledHosts, pageFailures };
 }
 
 export function registryAllows(link, registry) {
@@ -78,6 +84,7 @@ export function registryLinks(registry, {tmdb, imdb = '', type, season = 1, epis
         return {server:pairedEpisode ? p.name + ' (' + pairs[pairIndex] + ')' : p.name,
             pairedEpisode, pairedLastEpisode:pairedEpisode ? (pairIndex + 1) * 2 : 0,
             pairedSeasonEnd:pairedEpisode && pairIndex === pairs.length - 1,
+            pageFailureUntil:registry.pageFailures?.[new URL(template).hostname] || 0,
             providerId:p.id, providerTier:p.id, registryPrimary:p.primary, type:'iframe',
             url:template.replace(/\{([^}]+)\}/g, (_, token) => encodeURIComponent(tokens[token]))};
     }).filter(link => link && registryAllows(link, registry));
@@ -91,8 +98,10 @@ export function cachedRegistry(storage, now = Date.now()) {
     } catch { return null; }
 }
 
-export async function refreshRegistry({host, storage, fetcher = fetch, options = {}, signal}) {
-    const cached = cachedRegistry(storage);
+export async function refreshRegistry({host, storage, fetcher = fetch, options = {}, signal, packaged = null}) {
+    const saved = cachedRegistry(storage);
+    const cached = packaged && (!saved || saved.version < packaged.version)
+        ? {...packaged, disabledHosts:[...new Set([...packaged.disabledHosts, ...(saved?.disabledHosts || [])])]} : saved;
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal?.aborted) return cached;
@@ -104,7 +113,9 @@ export async function refreshRegistry({host, storage, fetcher = fetch, options =
         const raw = await response.text();
         if (raw.length > 100000) throw new Error('Registry too large');
         const registry = validateRegistry(JSON.parse(raw));
-        if (cached && registry.version < cached.version) return cached;
+        if (cached && registry.version < cached.version) return {
+            ...cached, disabledHosts:[...new Set([...cached.disabledHosts, ...registry.disabledHosts])]
+        };
         try { storage.setItem(REGISTRY_CACHE_KEY, JSON.stringify({savedAt:Date.now(), registry})); } catch {}
         return registry;
     } catch { return cached; }

@@ -16,6 +16,7 @@ if (path.dirname(targetDir) !== rootDir || path.basename(targetDir) !== 'app-dis
 
 await rm(targetDir, { recursive: true, force: true });
 await mkdir(targetDir, { recursive: true });
+await cp(path.join(sourceDir, 'server', 'source-registry.json'), path.join(targetDir, 'server', 'source-registry.json'));
 
 for (const fileName of runtimeFiles) {
     await cp(path.join(sourceDir, fileName), path.join(targetDir, fileName));

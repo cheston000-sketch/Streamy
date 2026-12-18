@@ -108,6 +108,15 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean sourcePlayed;
     private boolean sourceBuffering;
     private long sourceStartedAt;
+    private final Runnable startupTimeout = () -> {
+        if (player == null || failedOverAfterError || isFinishing()
+                || !player.getPlayWhenReady() || player.getPlaybackState() != Player.STATE_BUFFERING) return;
+        SourceHealthStore.record(this, getSourceAt(sourceIndex), "failed", 0, "Startup timed out");
+        tryLaunchNextSource("Startup timed out");
+    };
+    private final Runnable advanceSource = () -> {
+        if (!isFinishing() && !isDestroyed()) launchSource(getSourceAt(sourceIndex + 1), sourceIndex + 1, "Playback failed");
+    };
     private long lastProgressPersistElapsedMs;
     private final Runnable nextPromptChecker = new Runnable() {
         @Override
@@ -224,12 +233,15 @@ public class PlayerActivity extends AppCompatActivity {
             .build();
 
         MediaSource mediaSource;
+        StreamLoadPolicy loadPolicy = new StreamLoadPolicy();
         if (MimeTypes.APPLICATION_M3U8.equals(mimeType)) {
-            mediaSource = new HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem);
+            mediaSource = new HlsMediaSource.Factory(dataType -> dataType == C.DATA_TYPE_MEDIA
+                ? new HlsSegmentSource(dataSourceFactory.createDataSource())
+                : dataSourceFactory.createDataSource()).setLoadErrorHandlingPolicy(loadPolicy).createMediaSource(mediaItem);
         } else if (MimeTypes.APPLICATION_MPD.equals(mimeType)) {
-            mediaSource = new DashMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem);
+            mediaSource = new DashMediaSource.Factory(dataSourceFactory).setLoadErrorHandlingPolicy(loadPolicy).createMediaSource(mediaItem);
         } else {
-            mediaSource = new ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem);
+            mediaSource = new ProgressiveMediaSource.Factory(dataSourceFactory).setLoadErrorHandlingPolicy(loadPolicy).createMediaSource(mediaItem);
         }
 
         sourceStartedAt = SystemClock.elapsedRealtime();
@@ -249,7 +261,8 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
-                if (isPlaying && !sourcePlayed) {
+                if (isPlaying && !sourcePlayed && !failedOverAfterError) {
+                    playerView.removeCallbacks(startupTimeout);
                     sourcePlayed = true;
                     SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "success", SystemClock.elapsedRealtime() - sourceStartedAt, "Playback started");
                 }
@@ -257,6 +270,10 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
+                playerView.removeCallbacks(startupTimeout);
+                if (playbackState == Player.STATE_BUFFERING && player.getPlayWhenReady() && !failedOverAfterError) {
+                    playerView.postDelayed(startupTimeout, 30000L);
+                }
                 if (playbackState == Player.STATE_BUFFERING && sourcePlayed && !sourceBuffering) {
                     sourceBuffering = true;
                     SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "buffering", 0, "Playback buffering");
@@ -272,6 +289,11 @@ public class PlayerActivity extends AppCompatActivity {
                     updateSegmentSkipPrompt();
                 }
                 if (playbackState == Player.STATE_ENDED) {
+                    if (!sourcePlayed || failedOverAfterError) {
+                        if (!failedOverAfterError) SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "failed", 0, "Ended before playback");
+                        tryLaunchNextSource("Ended before playback");
+                        return;
+                    }
                     Log.i(TAG, "Playback ended; clearing saved progress for mediaKey=" + mediaKey);
                     clearSavedProgress();
                     if (NextEpisodePolicy.shouldAutoplay(autoplayNextEpisode, nextPromptDismissed, nextSeason, nextEpisode)) {
@@ -287,7 +309,9 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(PlaybackException error) {
                 Log.e(TAG, "Playback failed mimeType=" + mimeType + " referer=" + referer + " origin=" + origin + " hasCookie=" + (cookie != null && !cookie.isEmpty()), error);
-                if (!failedOverAfterError) SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "failed", 0, error.getErrorCodeName());
+                int status = StreamLoadPolicy.status(error);
+                String failure = status == 0 ? error.getErrorCodeName() : "HTTP " + status;
+                if (!failedOverAfterError) SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "failed", 0, failure);
                 tryLaunchNextSource("Native player error: " + error.getErrorCodeName());
             }
         });
@@ -372,14 +396,23 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         failedOverAfterError = true;
+        playerView.removeCallbacks(startupTimeout);
+        if (player != null) player.pause();
 
         JSONObject nextSource = getSourceAt(sourceIndex + 1);
         if (nextSource == null) {
             Log.w(TAG, "No next source available after failure: " + reason);
+            showSourceFailure();
             return;
         }
 
-        playerView.postDelayed(() -> launchSource(nextSource, sourceIndex + 1, reason), 1000L);
+        Log.i(TAG, "Trying another source: " + reason);
+        playerView.postDelayed(advanceSource, 500L);
+    }
+
+    private void showSourceFailure() {
+        Toast.makeText(this, R.string.sources_exhausted, Toast.LENGTH_LONG).show();
+        finish();
     }
 
     private void launchSource(JSONObject source, int index, String reason) {
@@ -392,6 +425,7 @@ public class PlayerActivity extends AppCompatActivity {
             String cookie = source.optString("cookie", "");
             if (url.isEmpty()) {
                 Log.w(TAG, "Next source is missing URL after failure: " + reason);
+                showSourceFailure();
                 return;
             }
 
@@ -426,6 +460,7 @@ public class PlayerActivity extends AppCompatActivity {
             finish();
         } catch (Exception error) {
             Log.e(TAG, "Failed to launch next source", error);
+            showSourceFailure();
         }
     }
 
@@ -828,8 +863,14 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         enterImmersiveMode();
+        if (failedOverAfterError && !isFinishing()) {
+            playerView.post(advanceSource);
+            return;
+        }
         if (player != null) {
             player.play();
+            playerView.removeCallbacks(startupTimeout);
+            if (player.getPlaybackState() == Player.STATE_BUFFERING) playerView.postDelayed(startupTimeout, 30000L);
         }
         if (playerView != null) {
             playerView.removeCallbacks(nextPromptChecker);
@@ -840,6 +881,8 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         if (playerView != null) {
+            playerView.removeCallbacks(startupTimeout);
+            playerView.removeCallbacks(advanceSource);
             playerView.removeCallbacks(nextPromptChecker);
         }
         if (player != null) {
@@ -872,7 +915,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void persistPlaybackProgress() {
-        if (player == null || mediaKey == null || mediaKey.isEmpty()) {
+        if (player == null || !sourcePlayed || mediaKey == null || mediaKey.isEmpty()) {
             return;
         }
 

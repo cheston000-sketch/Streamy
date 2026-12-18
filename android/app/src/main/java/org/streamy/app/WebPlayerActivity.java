@@ -64,14 +64,22 @@ public class WebPlayerActivity extends AppCompatActivity {
     private int sourceIndex;
     private String playbackTitle;
     private boolean mainFrameFailed;
-    private final Runnable noMediaFailoverRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!launchedNativePlayer) {
-                tryLaunchNextSource("No playable media detected in embedded source");
-            }
+    private boolean embeddedStarted;
+    private final Runnable noMediaFailoverRunnable = () -> {
+        if (launchedNativePlayer || embeddedStarted || mainFrameFailed || isFinishing() || isDestroyed()) return;
+        if (!hasWindowFocus()) {
+            scheduleNoMediaFailover();
+            return;
         }
+        failEmbeddedSource("Embedded playback timed out");
     };
+
+    private void failEmbeddedSource(String reason) {
+        if (mainFrameFailed || launchedNativePlayer || isFinishing() || isDestroyed()) return;
+        mainFrameFailed = true;
+        SourceHealthStore.record(this, getSourceAt(sourceIndex), "failed", 0, reason);
+        tryLaunchNextSource(reason);
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -231,13 +239,17 @@ public class WebPlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame() && request.getUrl().toString().equals(currentPageUrl))
+                    failEmbeddedSource("HTTP " + response.getStatusCode());
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
                 if (!request.isForMainFrame() || launchedNativePlayer || mainFrameFailed) return;
-                mainFrameFailed = true;
-                String reason = "Embedded player network error " + error.getErrorCode();
-                SourceHealthStore.record(WebPlayerActivity.this, getSourceAt(sourceIndex), "failed", 0, reason);
-                tryLaunchNextSource(reason);
+                if (request.getUrl().toString().equals(currentPageUrl))
+                    failEmbeddedSource("Embedded player network error " + error.getErrorCode());
             }
 
             @Override
@@ -643,7 +655,10 @@ public class WebPlayerActivity extends AppCompatActivity {
         intent.putExtra("title", getTitle() != null ? getTitle().toString() : "Tellyvo");
         intent.putExtra("referer", referer);
         intent.putExtra("origin", origin);
-        intent.putExtra("cookie", getCookieForPlayback(url, referer));
+        JSONObject activeSource = getSourceAt(sourceIndex);
+        String directCookie = activeSource != null && url.equals(activeSource.optString("url"))
+                ? activeSource.optString("cookie", "") : "";
+        intent.putExtra("cookie", directCookie.isEmpty() ? getCookieForPlayback(url, referer) : directCookie);
         intent.putExtra("mediaKey", mediaKey);
         intent.putExtra("startPositionMs", startPositionMs);
         intent.putExtra("nextSeason", nextSeason);
@@ -685,9 +700,10 @@ public class WebPlayerActivity extends AppCompatActivity {
     }
 
     private void scheduleNoMediaFailover() {
-        // Embedded pages may play without exposing media requests. Only a real
-        // main-frame or native playback error warrants automatic failover.
-        if (webView != null) webView.removeCallbacks(noMediaFailoverRunnable);
+        if (webView == null) return;
+        webView.removeCallbacks(noMediaFailoverRunnable);
+        if (!embeddedStarted && !launchedNativePlayer)
+            webView.postDelayed(noMediaFailoverRunnable, 30000L);
     }
 
     private JSONObject getSourceAt(int index) {
@@ -708,9 +724,11 @@ public class WebPlayerActivity extends AppCompatActivity {
     }
 
     private void tryLaunchNextSource(String reason) {
+        webView.removeCallbacks(noMediaFailoverRunnable);
         JSONObject nextSource = getSourceAt(sourceIndex + 1);
         if (nextSource == null) {
             Log.w(TAG, "No next source available after failure: " + reason);
+            android.widget.Toast.makeText(this, R.string.sources_exhausted, android.widget.Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -734,6 +752,7 @@ public class WebPlayerActivity extends AppCompatActivity {
             nextSeason = source.optInt("nextSeason", nextSeason);
             nextEpisode = source.optInt("nextEpisode", nextEpisode);
             mainFrameFailed = false;
+            embeddedStarted = false;
             promotedIframeUrl = null;
             hideCustomView();
 
@@ -744,7 +763,8 @@ public class WebPlayerActivity extends AppCompatActivity {
                 if (mimeType == null) {
                     mimeType = sniffPlayableMimeType(url);
                 }
-                launchNativePlayer(url, mimeType, currentPageUrl, getOrigin(currentPageUrl));
+                launchedNativePlayer = true;
+                launchNativePlayer(url, mimeType, source.optString("referer", ""), source.optString("origin", ""));
                 return;
             }
 
@@ -752,6 +772,7 @@ public class WebPlayerActivity extends AppCompatActivity {
                 setTitle(playbackTitle + " | " + server);
             }
             if (webView != null) {
+                currentPageUrl = url;
                 webView.loadUrl(url);
                 scheduleNoMediaFailover();
             }
@@ -999,7 +1020,9 @@ public class WebPlayerActivity extends AppCompatActivity {
             "v.defaultMuted=false;" +
             "v.muted=false;" +
             "v.volume=1.0;" +
-            "try{var p=v.play(); if(p&&typeof p.catch==='function'){p.catch(function(){});} }catch(e){}" +
+            "if(v.currentTime>0 && v.videoWidth>0 && !v.paused && !window.__streamosStarted){" +
+            "window.__streamosStarted=true;window.StreamOSWebBridge.reportPlaying(location.href);}" +
+            "if(!window.__streamosStarted){try{var p=v.play(); if(p&&typeof p.catch==='function'){p.catch(function(){});} }catch(e){}}" +
             "reportMedia(v.currentSrc||v.src||'', '');" +
             "if(v.style){v.style.opacity='1';v.style.visibility='visible';v.style.display='block';}" +
             "});" +
@@ -1051,6 +1074,8 @@ public class WebPlayerActivity extends AppCompatActivity {
                     .setItems(new String[]{"Reload source", "Try another source", "Back to title"}, (dialog, which) -> {
                         if (which == 0 && webView != null) {
                             webView.reload();
+                            embeddedStarted = false;
+                            scheduleNoMediaFailover();
                         } else if (which == 1) {
                             tryLaunchNextSource("Viewer requested another source");
                         } else if (which == 2) {
@@ -1117,6 +1142,15 @@ public class WebPlayerActivity extends AppCompatActivity {
     }
 
     private final class StreamOSWebBridge {
+        @JavascriptInterface
+        public void reportPlaying(String pageUrl) {
+            runOnUiThread(() -> {
+                if (webView == null || launchedNativePlayer || !currentPageUrl.equals(pageUrl)) return;
+                embeddedStarted = true;
+                webView.removeCallbacks(noMediaFailoverRunnable);
+            });
+        }
+
         @JavascriptInterface
         public void reportPageFailure(String pageUrl, String text) {
             if (!SourcePageFailurePolicy.isVerificationFailure(text)) return;

@@ -42,6 +42,7 @@ const serverProcess = spawn(process.execPath, ['www/server/index.js'], {
         ...process.env,
         PORT: String(port),
         ENABLE_BEE_COMPAT_SOURCES: 'false',
+        ENABLE_SOURCE_CHECKS: 'false',
         ENABLE_BUILT_IN_PROVIDERS: 'false'
     },
     stdio: ['ignore', 'pipe', 'pipe']

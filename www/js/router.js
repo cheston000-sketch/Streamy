@@ -1,4 +1,4 @@
-import { NavigationManager } from './navigation.js?v=163';
+import { NavigationManager } from './navigation.js?v=164';
 
 let currentRouteKey = null;
 let focusSearchFromRemote = false;

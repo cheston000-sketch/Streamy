@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "version": 3,
+  "providers": [
+    {
+      "id": "vidfast",
+      "name": "VidFast",
+      "enabled": true,
+      "primary": true,
+      "movie": "https://vidfast.vc/movie/{tmdb}?autoPlay=true",
+      "tv": "https://vidfast.vc/tv/{tmdb}/{season}/{episode}?autoPlay=true"
+    },
+    {
+      "id": "vidlink",
+      "name": "Vidlink",
+      "enabled": true,
+      "primary": true,
+      "movie": "https://vidlink.pro/movie/{tmdb}?primaryColor=6366f1&secondaryColor=a5b4fc&iconColor=ffffff&icons=vid&player=default&title=false&poster=true&autoplay=true",
+      "tv": "https://vidlink.pro/tv/{tmdb}/{season}/{episode}?primaryColor=6366f1&secondaryColor=a5b4fc&iconColor=ffffff&icons=vid&player=default&title=false&poster=true&autoplay=true"
+    },
+    {
+      "id": "movietv",
+      "name": "MovieTV API",
+      "enabled": true,
+      "primary": true,
+      "movie": "https://movietvapi.stream/embed/{tmdb}",
+      "tv": "https://movietvapi.stream/embed/tv/{tmdb}/{season}/{episode}"
+    },
+    {
+      "id": "vidrock",
+      "name": "VidRock",
+      "enabled": true,
+      "primary": true,
+      "movie": "https://vidrock.net/movie/{tmdb}",
+      "tv": "https://vidrock.net/tv/{tmdb}/{season}/{episode}"
+    },
+    {
+      "id": "vidsrc",
+      "name": "VidSrc",
+      "primary": true,
+      "enabled": true,
+      "movie": "https://vidsrc.sh/embed/movie/{tmdb}",
+      "tv": "https://vidsrc.sh/embed/tv/{tmdb}/{season}/{episode}"
+    },
+    {
+      "id": "2embed",
+      "name": "2Embed",
+      "primary": false,
+      "enabled": true,
+      "movie": "https://www.2embed.cc/embed/{tmdb}",
+      "tv": "https://www.2embed.cc/embedtv/{tmdb}&s={season}&e={episode}"
+    },
+    {
+      "id": "vidnest",
+      "name": "VidNest",
+      "primary": false,
+      "enabled": true,
+      "movie": "https://vidnest.fun/movie/{tmdb}",
+      "tv": "https://vidnest.fun/tv/{tmdb}/{season}/{episode}"
+    }
+  ],
+  "disabledHosts": [
+    "autoembed.pro",
+    "vidsrc.net",
+    "vidsrc.me",
+    "vsembed.ru",
+    "vidbinge.dev",
+    "multiembed.mov"
+  ]
+}

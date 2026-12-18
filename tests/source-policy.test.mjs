@@ -3,8 +3,19 @@ import {readFile} from 'node:fs/promises';
 import {validateRegistry,registryLinks,registryAllows,refreshRegistry,cachedRegistry,REGISTRY_CACHE_KEY,REGISTRY_MAX_AGE,updateSourceHealth,sourceHealthPenalty,sourceHealthTier} from '../www/js/source-policy.js';
 const registry=validateRegistry(JSON.parse(await readFile(new URL('../www/server/source-registry.json',import.meta.url),'utf8')));
 const movie=registryLinks(registry,{tmdb:550,type:'movie'});
+const flagged=validateRegistry({...registry,pageFailures:{'vidfast.vc':Date.now()+60000}});
+assert.ok(registryLinks(flagged,{tmdb:550}).find(link=>link.providerId==='vidfast').pageFailureUntil>Date.now());
+assert.equal(movie.filter(link=>link.url.includes('vidsrc.sh/')).length,1);
+assert.deepEqual(movie.filter(link=>!link.registryPrimary).map(link=>link.providerId),['2embed','vidnest']);
+for (const host of ['vidsrc.net','vidsrc.me','vsembed.ru','multiembed.mov','vidbinge.dev']) {
+    assert.equal(registryAllows({type:'iframe',url:'https://'+host+'/movie/550'},registry),false);
+}
+const stale={...registry,version:2,providers:[]};
+const staleStorage={getItem:()=>JSON.stringify({savedAt:Date.now(),registry:stale})};
+assert.deepEqual(await refreshRegistry({host:'',storage:staleStorage,packaged:registry,
+    fetcher:async()=>({ok:true,text:async()=>JSON.stringify(stale)})}),registry);
 const episode=registryLinks(registry,{tmdb:1399,type:'tv',season:2,episode:3});
-assert.equal(movie.find(x=>x.server==='MovieTV API').url,'https://movietvapi.stream/embed/movie/550');
+assert.equal(movie.find(x=>x.server==='MovieTV API').url,'https://movietvapi.stream/embed/550');
 assert.equal(episode.find(x=>x.server==='MovieTV API').url,'https://movietvapi.stream/embed/tv/1399/2/3');
 const changed=structuredClone(registry);changed.version++;changed.providers.find(p=>p.id==='vidlink').enabled=false;changed.disabledHosts.push('dead.example');
 assert.equal(registryLinks(changed,{tmdb:1}).some(x=>x.server==='Vidlink'),false);

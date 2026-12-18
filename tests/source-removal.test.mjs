@@ -22,7 +22,7 @@ function extractFunction(source, name) {
 const clientFallback = new Function('getImdbId', extractFunction(player, 'getFallbackStreamLinks') + '; return getFallbackStreamLinks;')(() => 'tt0137523');
 const backendFallback = new Function(extractFunction(server, 'buildFallbackLinks') + '; return buildFallbackLinks;')();
 for (const type of ['movie', 'tv']) {
-    const expected = type === 'tv' ? 'https://movietvapi.stream/embed/tv/550/2/3' : 'https://movietvapi.stream/embed/movie/550';
+    const expected = type === 'tv' ? 'https://movietvapi.stream/embed/tv/550/2/3' : 'https://movietvapi.stream/embed/550';
     for (const links of [clientFallback({id:550,type},2,3), backendFallback({tmdb:550,type,season:2,episode:3})]) {
         assert.equal(links.find(l => l.server === 'MovieTV API')?.url, expected);
         assert.ok(!links.some(l => l.url.includes('autoembed.pro')));
@@ -34,6 +34,6 @@ for (const url of ['https://autoembed.pro/embed/movie/550','https://PLAYER.AUTOE
     assert.equal(retired({url}), true);
     assert.equal(exclude([{url}]).length, 0);
 }
-assert.equal(retired({url:'https://movietvapi.stream/embed/movie/550'}), false);
-assert.equal(exclude([{url:'https://movietvapi.stream/embed/movie/550'}]).length, 1);
+assert.equal(retired({url:'https://movietvapi.stream/embed/550'}), false);
+assert.equal(exclude([{url:'https://movietvapi.stream/embed/550'}]).length, 1);
 console.log('Movie/episode replacement and stale source filtering tests passed.');
