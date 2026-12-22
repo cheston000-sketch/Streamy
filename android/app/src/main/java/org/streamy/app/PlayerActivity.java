@@ -309,6 +309,10 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(PlaybackException error) {
                 Log.e(TAG, "Playback failed mimeType=" + mimeType + " referer=" + referer + " origin=" + origin + " hasCookie=" + (cookie != null && !cookie.isEmpty()), error);
+                if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                        && retryInEmbeddedPlayer()) {
+                    return;
+                }
                 int status = StreamLoadPolicy.status(error);
                 String failure = status == 0 ? error.getErrorCodeName() : "HTTP " + status;
                 if (!failedOverAfterError) SourceHealthStore.record(PlayerActivity.this, getSourceAt(sourceIndex), "failed", 0, failure);
@@ -389,6 +393,34 @@ public class PlayerActivity extends AppCompatActivity {
             Log.w(TAG, "Unable to parse source list for failover", error);
             return null;
         }
+    }
+
+    private boolean retryInEmbeddedPlayer() {
+        String embedUrl = getIntent().getStringExtra(WebPlayerActivity.EXTRA_EMBEDDED_FALLBACK_URL);
+        if (sourcePlayed || failedOverAfterError || isFinishing() || isDestroyed()
+                || embedUrl == null || embedUrl.isEmpty()) {
+            return false;
+        }
+
+        failedOverAfterError = true;
+        playerView.removeCallbacks(startupTimeout);
+        player.pause();
+        Intent intent = new Intent(this, WebPlayerActivity.class);
+        intent.putExtra("url", embedUrl);
+        intent.putExtra("title", getTitle().toString());
+        intent.putExtra("mediaKey", mediaKey);
+        intent.putExtra("startPositionMs", pendingStartPositionMs);
+        intent.putExtra("nextSeason", nextSeason);
+        intent.putExtra("nextEpisode", nextEpisode);
+        intent.putExtra("autoplayNextEpisode", autoplayNextEpisode);
+        intent.putExtra("sourceJson", sourceJson);
+        intent.putExtra("sourceIndex", sourceIndex);
+        intent.putExtra("playbackMetadataJson", playbackMetadataJson);
+        intent.putExtra(WebPlayerActivity.EXTRA_EMBEDDED_PLAYBACK_ONLY, true);
+        Log.i(TAG, "Invalid native playlist; retrying source in the embedded player");
+        startActivity(intent);
+        finish();
+        return true;
     }
 
     private void tryLaunchNextSource(String reason) {

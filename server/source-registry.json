@@ -1,7 +1,15 @@
 {
   "schemaVersion": 1,
-  "version": 3,
+  "version": 4,
   "providers": [
+    {
+      "id": "vidora",
+      "name": "Vidora",
+      "enabled": true,
+      "primary": true,
+      "movie": "https://vidora.ac/movie/{tmdb}",
+      "tv": "https://vidora.ac/tv/{tmdb}/{season}/{episode}"
+    },
     {
       "id": "vidfast",
       "name": "VidFast",

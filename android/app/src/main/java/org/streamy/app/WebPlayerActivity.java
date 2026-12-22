@@ -38,6 +38,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class WebPlayerActivity extends AppCompatActivity {
+    static final String EXTRA_EMBEDDED_PLAYBACK_ONLY = "embeddedPlaybackOnly";
+    static final String EXTRA_EMBEDDED_FALLBACK_URL = "embeddedFallbackUrl";
     private static final String TAG = "WebPlayerActivity";
     private static final int MAX_TEXT_SCAN_BYTES = 2 * 1024 * 1024;
     private static final boolean ENABLE_TEXT_RESOURCE_PROXY = false;
@@ -57,6 +59,8 @@ public class WebPlayerActivity extends AppCompatActivity {
     private int nextEpisode;
     private boolean autoplayNextEpisode;
     private volatile boolean launchedNativePlayer;
+    private volatile boolean embeddedPlaybackOnly;
+    private String activeEmbedUrl;
     private volatile String currentPageUrl = "";
     private String promotedIframeUrl;
     private String sourceJson;
@@ -92,6 +96,8 @@ public class WebPlayerActivity extends AppCompatActivity {
         customViewContainer = findViewById(R.id.web_player_custom_view_container);
 
         final String url = getIntent().getStringExtra("url");
+        activeEmbedUrl = url;
+        embeddedPlaybackOnly = getIntent().getBooleanExtra(EXTRA_EMBEDDED_PLAYBACK_ONLY, false);
         final String title = getIntent().getStringExtra("title");
         playbackTitle = title;
         mediaKey = getIntent().getStringExtra("mediaKey");
@@ -212,7 +218,7 @@ public class WebPlayerActivity extends AppCompatActivity {
                         return emptyResponse();
                     }
 
-                    if (!launchedNativePlayer) {
+                    if (!launchedNativePlayer && !embeddedPlaybackOnly) {
                         Map<String, String> headers = request.getRequestHeaders();
                         String referer = headers != null ? headers.get("Referer") : null;
                         String origin = headers != null ? headers.get("Origin") : null;
@@ -330,7 +336,7 @@ public class WebPlayerActivity extends AppCompatActivity {
     }
 
     private void launchDetectedMediaFromRequest(String mediaUrl, String mimeType, String referer, String origin) {
-        if (launchedNativePlayer || mediaUrl == null || mediaUrl.isEmpty()) {
+        if (launchedNativePlayer || embeddedPlaybackOnly || mediaUrl == null || mediaUrl.isEmpty()) {
             return;
         }
 
@@ -613,7 +619,7 @@ public class WebPlayerActivity extends AppCompatActivity {
     }
 
     private void reportDetectedMedia(String mediaUrl, String mimeType) {
-        if (launchedNativePlayer || mediaUrl == null || mediaUrl.isEmpty()) {
+        if (launchedNativePlayer || embeddedPlaybackOnly || mediaUrl == null || mediaUrl.isEmpty()) {
             return;
         }
 
@@ -656,6 +662,9 @@ public class WebPlayerActivity extends AppCompatActivity {
         intent.putExtra("referer", referer);
         intent.putExtra("origin", origin);
         JSONObject activeSource = getSourceAt(sourceIndex);
+        if (!embeddedPlaybackOnly && activeEmbedUrl != null && !activeEmbedUrl.equals(url)) {
+            intent.putExtra(EXTRA_EMBEDDED_FALLBACK_URL, activeEmbedUrl);
+        }
         String directCookie = activeSource != null && url.equals(activeSource.optString("url"))
                 ? activeSource.optString("cookie", "") : "";
         intent.putExtra("cookie", directCookie.isEmpty() ? getCookieForPlayback(url, referer) : directCookie);
@@ -757,6 +766,7 @@ public class WebPlayerActivity extends AppCompatActivity {
             hideCustomView();
 
             if (!"iframe".equalsIgnoreCase(type)) {
+                activeEmbedUrl = null;
                 String mimeType = "hls".equalsIgnoreCase(type)
                     ? "application/vnd.apple.mpegurl"
                     : normalizeReportedMimeType(type, url);
@@ -772,6 +782,8 @@ public class WebPlayerActivity extends AppCompatActivity {
                 setTitle(playbackTitle + " | " + server);
             }
             if (webView != null) {
+                embeddedPlaybackOnly = false;
+                activeEmbedUrl = url;
                 currentPageUrl = url;
                 webView.loadUrl(url);
                 scheduleNoMediaFailover();
